@@ -1,253 +1,346 @@
-# Implementación y validación
+# Implementación de Blue Prism 7.6
+
+Estas instrucciones reproducen un laboratorio en grupo de trabajo. Cada etapa identifica el equipo, la acción y el resultado observado. [Operación diaria](operacion.md) · [Buscar un síntoma](incidentes.md)
+
+<a id="paso-1"></a>
 
 ## 1. Preparar las dos máquinas en Hyper-V
 
-**Dónde trabajamos:** Host Hyper-V
+**Equipo y herramienta** · Host Hyper-V
 
-Creamos dos VM de generación 2 con 4 vCPU y 8 GB de RAM por equipo. Instalamos Windows Server 2022 en SRV-BP01 y Windows 11 en el cliente. Movimos sus discos virtuales a C: después de observar lentitud y comprobamos que ambas máquinas arrancaran.
+1. En Hyper-V Manager, preparar VM-BLUEPRISM-SERVER y VM-BLUEPRISM-CLIENT de generación 2, con 4 vCPU y 8 GB por equipo. Crear un VHDX independiente para cada VM e instalar Windows Server 2022 y Windows 11 respectivamente.
+2. En Virtual Switch Manager, crear BP-LAB-PRIVADO de tipo Private. Conectar una interfaz de cada VM al switch privado y usar Default Switch en la segunda interfaz para Internet.
+3. En la interfaz privada configurar 192.168.50.10/24 en SRV-BP01 y 192.168.50.20/24 en el cliente. Dejar el gateway de esa interfaz vacío. Si hay que mover discos, usar Move → Move the virtual machine’s storage y verificar los discos asociados antes y después, incluidos los diferenciales.
 
-Conectamos las dos VM al switch privado BP-LAB-PRIVADO. Asignamos 192.168.50.10 al servidor y 192.168.50.20 al cliente, sin puerta de enlace en esa interfaz. El Default Switch proporcionaba salida a Internet.
+**Resultado observado.** Usé la red privada para el tráfico entre las VM. Observé lentitud en el almacenamiento y trasladé los discos del laboratorio a C:. El tamaño de 80 GiB registrado para la VM inicial no acredita la capacidad final de ambos discos.
 
-**Comprobación.** El cliente alcanzó al servidor por la red privada. Más adelante comprobamos el puerto de la aplicación por separado.
+Control Room (Windows 11) → WCF/HTTPS 8199 → Application Server. El servidor guarda el estado en SQL Express y coordina el Runtime Resource, que escucha en 8181. SQL, Scheduler y el recurso comparten SRV-BP01.
+
+<a id="paso-2"></a>
 
 ## 2. Instalar Blue Prism Evaluation y recuperar LocalDB
 
-**Dónde trabajamos:** Windows Server 2022
+**Equipo y herramienta** · Windows Server 2022
 
-Ejecutamos BluePrismEvaluation7.6.0.msi. En Advanced install seleccionamos Blue Prism, revisamos el directorio de instalación y completamos el asistente. En el primer inicio, Evaluation solicitó crear la contraseña de admin y preparar una base local.
+1. En SRV-BP01, ejecutar BluePrismEvaluation7.6.0.msi. En Advanced install seleccionar Blue Prism, revisar Install location y completar la instalación. Las extensiones son componentes opcionales.
+2. Abrir Blue Prism. En Create your password, establecer la clave de admin. En Install database, continuar con la creación de la base de Evaluation.
+3. Si Building database falla, guardar el mensaje y el errorlog de la instancia. Comprobar la dependencia Visual C++ y la ruta de los archivos que intenta abrir SQL. Antes de reconstruir el entorno, preservar las bases y sus registros. Ver el caso LocalDB en el índice de incidentes.
 
-Apareció un error por VCRUNTIME140_1.dll. Revisamos el requisito de Visual C++ y después investigamos un segundo fallo en Building database. LocalDB devolvía error 50. En el registro de SQL aparecían 17204, 5120 y 945, con archivos de model y msdb en una ruta inexistente. Una instancia de prueba llamada BPTest logró iniciar.
-
-**Comprobación.** Recuperamos el servidor desde un estado inicial y repetimos la instalación. Pudimos ingresar como admin y ver el recurso en Control Room. La causa exacta del daño inicial quedó abierta.
+**Resultado observado.** Vi el error de VCRUNTIME140_1.dll y después el error 50 de LocalDB. El registro mostró 17204, 5120 y 945 con rutas inexistentes para model y msdb. BPTest inició. Respaldé los archivos disponibles, recuperé el servidor desde un estado inicial, reinstalé y pude ingresar. La causa original quedó sin aislar.
 
 <details><summary>Directorio de instalación del producto.</summary>
 
-![Directorio de instalación del producto.](../docs/img/directorio.webp)
+[![Directorio de instalación del producto.](../docs/img/directorio.webp)](../docs/img/directorio.webp)
 
 </details>
 
 <details><summary>El primer inicio de Evaluation ofrece crear la base local.</summary>
 
-![El primer inicio de Evaluation ofrece crear la base local.](../docs/img/localdb.webp)
+[![El primer inicio de Evaluation ofrece crear la base local.](../docs/img/localdb.webp)](../docs/img/localdb.webp)
 
 </details>
 
 <details><summary>El fallo apareció durante Building database.</summary>
 
-![El fallo apareció durante Building database.](../docs/img/building.webp)
+[![El fallo apareció durante Building database.](../docs/img/building.webp)](../docs/img/building.webp)
 
 </details>
 
+<a id="paso-3"></a>
+
 ## 3. Validar pedidos en Process Studio
 
-**Dónde trabajamos:** Entorno inicial con LocalDB
+**Equipo y herramienta** · Entorno inicial con LocalDB
 
-Creamos BP - Procesamiento de Pedidos con datos de cantidad y precio. Probamos el cálculo de importe y después cargamos una colección Pedidos con cuatro filas. Conectamos un Loop y una decisión para evaluar cada cantidad.
+1. En Studio crear BP - Procesamiento de Pedidos y una colección Pedidos con producto, cantidad, precio, total y estado. Cargar cuatro filas de prueba.
+2. Insertar Loop Start y Loop End sobre Pedidos. Dentro del bucle evaluar [Pedidos.Cantidad] > 0. En la rama válida calcular cantidad por precio y marcar aprobado. En la otra asignar total 0 y estado rechazado.
+3. Ejecutar desde Start. Antes de Reset, abrir la colección y revisar Current Values fila por fila. Para exportar, usar la cuenta de Blue Prism con permiso de exportación.
 
-Las cuatro filas entraban en la rama de rechazo. Al inspeccionar la expresión vimos que [Cantidad] apuntaba a un dato individual con valor −3. Cambiamos la condición a [Pedidos.Cantidad] > 0 y recorrimos otra vez la colección.
+**Resultado observado.** En Current Values encontré cantidades 3, −4, 100 y 0. Todas se rechazaban porque [Cantidad] conservaba −3. Corregí la decisión para leer la fila actual. Confirmé Cemento 22.500 y Ladrillo 20.000 aprobados, Arena y Cal rechazados con total 0. La suma de referencia fue 42.500. Exporté el proceso. Tras observar problemas con su importación en el entorno nuevo, creé otro proceso para la prueba remota.
 
-**Comprobación.** Dos filas pasaron la validación y dos fueron rechazadas. Exportamos el proceso a .bpprocess. Al importarlo en el nuevo entorno observamos problemas y construimos una prueba independiente para Control Room.
+<a id="paso-4"></a>
 
 ## 4. Instalar SQL Server Express y crear BluePrismLab
 
-**Dónde trabajamos:** SRV-BP01 · SQL Server 2022
+**Equipo y herramienta** · SRV-BP01 · SQL Server 2022
 
-Abrimos el instalador de SQL Server 2022 Express, iniciamos una instalación independiente y seleccionamos Database Engine Services. Configuramos la instancia con nombre SQLEXPRESS, elegimos autenticación de Windows y completamos la instalación del motor.
+1. En el servidor iniciar SQL Server 2022 Express Setup. Elegir una instalación independiente, seleccionar Database Engine Services y definir la instancia con nombre SQLEXPRESS.
+2. En Database Engine Configuration elegir autenticación de Windows, designar el administrador de SQL del laboratorio y finalizar. En SSMS conectar por Windows Authentication a SRV-BP01\SQLEXPRESS.
+3. Desde la pantalla de ingreso de Blue Prism abrir Configure connection → New Connection. Nombrarla BP-SQL-EXPRESS, seleccionar SQL Server con autenticación Windows e indicar la instancia y BluePrismLab. Comprobar el destino antes de usar Create Database.
+4. Al terminar, usar Test Connection y completar el primer ingreso y la activación que corresponda al entorno. Conservar el perfil previo para regresar a LocalDB.
 
-Primero probamos SRV-BP01\SQLEXPRESS en SQL Server Management Studio. Luego abrimos Connection Configuration en Blue Prism, creamos BP-SQL-EXPRESS con autenticación Windows, indicamos la instancia y BluePrismLab, y usamos Create Database para inicializar el esquema.
-
-**Comprobación.** Probamos la conexión e ingresamos al nuevo entorno. BluePrismLab quedó como base del Application Server. Los datos del ejercicio anterior permanecieron en LocalDB.
+**Resultado observado.** Conecté SSMS a la instancia y creé BluePrismLab como una base nueva. El ejercicio inicial quedó en LocalDB. El perfil BP-SQL-EXPRESS se convirtió en la conexión de datos del Application Server.
 
 <details><summary>Instalador de SQL Server 2022 Express.</summary>
 
-![Instalador de SQL Server 2022 Express.](../docs/img/sql-express.webp)
+[![Instalador de SQL Server 2022 Express.](../docs/img/sql-express.webp)](../docs/img/sql-express.webp)
 
 </details>
 
 <details><summary>Selección de Database Engine Services.</summary>
 
-![Selección de Database Engine Services.](../docs/img/motor.webp)
+[![Selección de Database Engine Services.](../docs/img/motor.webp)](../docs/img/motor.webp)
 
 </details>
 
 <details><summary>Asignación del nombre SQLEXPRESS.</summary>
 
-![Asignación del nombre SQLEXPRESS.](../docs/img/instancia.webp)
+[![Asignación del nombre SQLEXPRESS.](../docs/img/instancia.webp)](../docs/img/instancia.webp)
 
 </details>
 
 <details><summary>Configuración de autenticación del motor.</summary>
 
-![Configuración de autenticación del motor.](../docs/img/autenticacion.webp)
+[![Configuración de autenticación del motor.](../docs/img/autenticacion.webp)](../docs/img/autenticacion.webp)
 
 </details>
 
 <details><summary>Resultado del asistente de instalación.</summary>
 
-![Resultado del asistente de instalación.](../docs/img/sql-completo.webp)
+[![Resultado del asistente de instalación.](../docs/img/sql-completo.webp)](../docs/img/sql-completo.webp)
 
 </details>
 
 <details><summary>Comprobación de la instancia desde SSMS.</summary>
 
-![Comprobación de la instancia desde SSMS.](../docs/img/ssms.webp)
+[![Comprobación de la instancia desde SSMS.](../docs/img/ssms.webp)](../docs/img/ssms.webp)
 
 </details>
 
 <details><summary>Creación de BluePrismLab desde la conexión BP-SQL-EXPRESS.</summary>
 
-![Creación de BluePrismLab desde la conexión BP-SQL-EXPRESS.](../docs/img/base.webp)
+[![Creación de BluePrismLab desde la conexión BP-SQL-EXPRESS.](../docs/img/base.webp)](../docs/img/base.webp)
 
 </details>
 
+<a id="paso-5"></a>
+
 ## 5. Configurar el Application Server y su cuenta de servicio
 
-**Dónde trabajamos:** SRV-BP01 · BPServer y servicios de Windows
+**Equipo y herramienta** · SRV-BP01 · BPServer y servicios de Windows
 
-Abrimos BPServer, editamos el perfil Default y seleccionamos BP-SQL-EXPRESS como Database Connection. Probamos el inicio interactivo antes de configurar el arranque del servicio Blue Prism Server, cuyo ejecutable es BPServerService.exe.
+1. En BPServer.exe seleccionar el perfil Default → Edit → Details. En Database Connection elegir BP-SQL-EXPRESS. Guardar y probar Start de forma interactiva. Cerrar esa instancia antes de levantar el servicio con el mismo extremo.
+2. En el servidor preparar la cuenta local svc_blueprism. En SSMS crear el login Windows y mapear su usuario a BluePrismLab. Revisar roles de lectura/escritura y ejecución de procedimientos de Blue Prism, incluido EXECUTE sobre TYPE::dbo.IntIdTableType.
+3. En services.msc → Blue Prism Server → Properties revisar el ejecutable BPServerService.exe, Log On y el derecho Log on as a service. Configurar .\svc_blueprism y Automatic (Delayed Start). Registrar cuenta y modo previos antes del cambio.
 
-Creamos la cuenta local SRV-BP01\svc_blueprism, configuramos el inicio como servicio y su acceso a BluePrismLab. Revisamos lectura, escritura, ejecución de procedimientos y el permiso EXECUTE sobre el tipo dbo.IntIdTableType. En las propiedades del servicio comprobamos la identidad y el inicio automático diferido.
+**Resultado observado.** Con el perfil interactivo vi Server startup sequence complete. Después de iniciar sesión con el perfil local de prueba, el contador Connections pasó a 1. La cuenta original LocalSystem tenía HAS_DBACCESS = 0. Configuré el usuario SQL de la cuenta dedicada y verifiqué sus permisos. El arranque como servicio siguió fallando con 1064.
 
-**Comprobación.** BPServer inició de forma interactiva. Al iniciar el servicio desde Windows apareció el error 1064, que investigamos en el paso siguiente.
+| Identidad | Ámbito | Función |
+|---|---|---|
+| svc_blueprism | Windows y SQL | Servicio Windows y acceso a BluePrismLab |
+| admin | Blue Prism | Configuración, Studio e importación |
+| robot01 | Blue Prism | Autenticación del Runtime Resource público |
+
+En SSMS, conectado con autorización para suplantar el login del laboratorio, usar la misma ventana para comprobar y restablecer el contexto.
+
+~~~sql
+USE [BluePrismLab];
+EXECUTE AS LOGIN = N'SRV-BP01\svc_blueprism';
+SELECT SUSER_SNAME() AS identidad, HAS_DBACCESS(N'BluePrismLab') AS acceso,
+       IS_ROLEMEMBER(N'db_datareader') AS lectura,
+       IS_ROLEMEMBER(N'db_datawriter') AS escritura,
+       HAS_PERMS_BY_NAME(N'dbo.IntIdTableType', N'TYPE', N'EXECUTE') AS ejecutar_tipo;
+SELECT name FROM sys.database_principals
+WHERE type = 'R' AND IS_ROLEMEMBER(name) = 1;
+REVERT;
+~~~
+
+Leer los permisos en el contexto de la cuenta del servicio. Un 1 confirma el control consultado. Comparar los roles de ejecución con los definidos en la base del entorno.
 
 <details><summary>Perfil Default en Blue Prism Server Configuration.</summary>
 
-![Perfil Default en Blue Prism Server Configuration.](../docs/img/perfil.webp)
+[![Perfil Default en Blue Prism Server Configuration.](../docs/img/perfil.webp)](../docs/img/perfil.webp)
 
 </details>
 
 <details><summary>Selección de dbo.IntIdTableType durante la revisión de permisos SQL.</summary>
 
-![Selección de dbo.IntIdTableType durante la revisión de permisos SQL.](../docs/img/tipo.webp)
+[![Selección de dbo.IntIdTableType durante la revisión de permisos SQL.](../docs/img/tipo.webp)](../docs/img/tipo.webp)
 
 </details>
 
+<a id="paso-6"></a>
+
 ## 6. Resolver el error 1064 al iniciar el servicio
 
-**Dónde trabajamos:** SRV-BP01 · Application log y Process Monitor
+**Equipo y herramienta** · SRV-BP01 · Application log y Process Monitor
 
-Windows registró .NET Runtime 1026 con InvalidValueException en OnStart. Aunque las comprobaciones de permisos SQL devolvían 1, el servicio continuaba fallando. En Process Monitor filtramos Process Name is BPServerService.exe y Path contains Automate.config.
+1. En Event Viewer → Windows Logs → Application correlacionar el intento de inicio con el evento 1026, InvalidValueException en OnStart. Registrar hora, identidad y perfil.
+2. En Process Monitor abrir Filter. Agregar Process Name | is | BPServerService.exe | Include y Path | contains | Automate.config | Include. Limpiar la captura, iniciar la captura, intentar Start una vez y detenerla. Revisar Path y Result.
+3. Comparar el archivo buscado con el modificado al guardar el perfil. Con el servicio detenido, respaldar la versión de origen y, si existe, la de destino con sus permisos. Crear el directorio esperado si falta y copiar únicamente Automate.config.
+4. Iniciar desde services.msc, comprobar Running y probar la conexión. Si hay que revertir, detener el servicio y restituir la copia previa del destino con sus permisos. Si antes no había archivo, retirar únicamente la copia agregada. Conservar los respaldos fuera del repositorio.
 
-El servicio buscaba C:\ProgramData\Blue Prism Limited\Automate V3\Automate.config y recibía PATH NOT FOUND. La consola había guardado el archivo en la ruta literal C:\%AppData\%\Blue Prism Limited\Automate V3\Automate.config. Respaldamos la configuración y copiamos el archivo válido a la ubicación que leía el servicio.
+**Resultado observado.** Registré cinco PATH NOT FOUND en C:\ProgramData\Blue Prism Limited\Automate V3\Automate.config. La consola guardaba en la ruta literal C:\%AppData\%\Blue Prism Limited\Automate V3\Automate.config. Tras respaldar y copiar el archivo, el servicio inició. Retiré svc_blueprism de Administradores locales. Después del reinicio vi SQL y Blue Prism en Running tras unos tres minutos. Al guardar HTTPS volvió a cambiar la copia literal. La causa de esa divergencia quedó abierta. El error 740 de runas correspondió al intento de elevación interactiva.
 
-**Comprobación.** Blue Prism Server inició. Retiramos svc_blueprism de Administradores locales. Tras reiniciar el servidor, SQL y Blue Prism aparecieron en Running al cabo de unos tres minutos. En los cambios posteriores de HTTPS volvimos a comprobar la copia efectiva.
+~~~powershell
+$consoleConfig = 'C:\%AppData\%\Blue Prism Limited\Automate V3\Automate.config'
+$serviceConfig = 'C:\ProgramData\Blue Prism Limited\Automate V3\Automate.config'
+foreach ($config in @($consoleConfig, $serviceConfig)) {
+    if (Test-Path -LiteralPath $config) {
+        Get-Item -LiteralPath $config | Select-Object FullName, Length, LastWriteTime
+    } else {
+        Write-Output "Ausente: $config"
+    }
+}
+~~~
 
 <details><summary>Ubicación observada al inspeccionar Automate.config.</summary>
 
-![Ubicación observada al inspeccionar Automate.config.](../docs/img/ruta.webp)
+[![Ubicación observada al inspeccionar Automate.config.](../docs/img/ruta.webp)](../docs/img/ruta.webp)
 
 </details>
 
 <details><summary>Servicio Blue Prism Server iniciado con arranque diferido.</summary>
 
-![Servicio Blue Prism Server iniciado con arranque diferido.](../docs/img/servicio.webp)
+[![Servicio Blue Prism Server iniciado con arranque diferido.](../docs/img/servicio.webp)](../docs/img/servicio.webp)
 
 </details>
 
+<a id="paso-7"></a>
+
 ## 7. Asociar el certificado HTTPS y autorizar la escucha
 
-**Dónde trabajamos:** SRV-BP01 · perfil Default
+**Equipo y herramienta** · SRV-BP01 · perfil Default
 
-En Details configuramos WCF: SOAP with Transport Encryption, host SRV-BP01 y puerto 8199. Creamos un certificado autofirmado para ese nombre. En Certificate asociamos el certificado al extremo SRV-BP01:8199 y exportamos la parte pública para el cliente.
+1. En SRV-BP01, con el servicio detenido y el perfil respaldado, configurar Details → Connection Mode → WCF: SOAP with Transport Encryption, Host Name SRV-BP01 y Port 8199.
+2. Preparar un certificado de servidor para SRV-BP01 en el almacén personal del equipo, con clave privada disponible en el servidor. En Certificate → New asociarlo al extremo SRV-BP01:8199. Comprobar nombre, vigencia y almacén My. Exportar solo el certificado público .cer.
+3. En Server Services → Manage Permissions revisar la reserva de https://SRV-BP01:8199/bpserver/ para svc_blueprism. Registrar las asociaciones previas, resolver el conflicto del extremo del laboratorio y verificar la marca verde. Guardar el perfil, verificar la copia que lee el servicio y reiniciar. Para revertir restituir perfil, asociación y reserva anteriores.
 
-En Server Services vimos un conflicto de reservas y una advertencia sobre svc_blueprism. Usamos Manage Permissions para corregir el permiso de escucha sobre https://SRV-BP01:8199/bpserver/. Guardamos el perfil y comprobamos el arranque del servicio con la configuración actualizada.
-
-**Comprobación.** Certificate mostró el vínculo y URL Permissions pasó a verde. La prueba desde Windows 11 permitió verificar el canal completo.
+**Resultado observado.** Verifiqué el vínculo con CN=SRV-BP01 en Certificate. En Server Services observé las advertencias y luego la marca verde de URL Permissions. Comprobé el arranque del servicio después de guardar.
 
 <details><summary>Estado inicial después de elegir el transporte HTTPS.</summary>
 
-![Estado inicial después de elegir el transporte HTTPS.](../docs/img/wcf.webp)
+[![Estado inicial después de elegir el transporte HTTPS.](../docs/img/wcf.webp)](../docs/img/wcf.webp)
 
 </details>
 
 <details><summary>Certificado asociado al extremo del servidor.</summary>
 
-![Certificado asociado al extremo del servidor.](../docs/img/certificado.webp)
+[![Certificado asociado al extremo del servidor.](../docs/img/certificado.webp)](../docs/img/certificado.webp)
 
 </details>
 
 <details><summary>Advertencias antes de ajustar la reserva.</summary>
 
-![Advertencias antes de ajustar la reserva.](../docs/img/conflicto.webp)
+[![Advertencias antes de ajustar la reserva.](../docs/img/conflicto.webp)](../docs/img/conflicto.webp)
 
 </details>
 
 <details><summary>Marca verde después de corregir el permiso.</summary>
 
-![Marca verde después de corregir el permiso.](../docs/img/reserva.webp)
+[![Marca verde después de corregir el permiso.](../docs/img/reserva.webp)](../docs/img/reserva.webp)
 
 </details>
+
+<a id="paso-8"></a>
 
 ## 8. Instalar Blue Prism en Windows 11 y conectar el cliente
 
-**Dónde trabajamos:** Windows 11 · 192.168.50.20
+**Equipo y herramienta** · Windows 11 · 192.168.50.20
 
-Copiamos el MSI al escritorio de Windows 11. En Advanced install elegimos el componente Blue Prism. Evaluation mostró nuevamente el asistente de contraseña y base local. Desde Connection Configuration seleccionamos una conexión nueva de tipo Blue Prism Server, le dimos el nombre BP-HTTPS e indicamos SRV-BP01, puerto 8199 y el mismo modo WCF que en el servidor. Instalamos la parte pública del certificado en el cliente.
+1. En Windows 11 ejecutar el MSI y seleccionar Blue Prism en Advanced install. Evaluation mostró el asistente de contraseña y base local. Abrir Connection Configuration desde la pantalla de ingreso.
+2. Importar el .cer público en Windows 11 y comprobar la cadena para SRV-BP01. Para reproducir la confianza del certificado autofirmado en todo el equipo, revisar certlm.msc → Trusted Root Certification Authorities → Certificates. Verificar la huella con la del servidor antes de confiar.
+3. Crear BP-HTTPS de tipo Blue Prism Server, con SRV-BP01, 8199 y WCF: SOAP with Transport Encryption. Probar primero el puerto por nombre y por IP y luego Test Connection por el nombre del certificado.
+4. Elegir BP-HTTPS al ingresar como admin. Abrir Control y comprobar Connected via application server: SRV-BP01. Para revertir una prueba de resolución restaurar el registro DNS o la entrada hosts previa.
 
-La primera conexión agotaba el tiempo tras unos diez segundos. Test-NetConnection SRV-BP01 -Port 8199 resolvía a 172.30.165.215 por Ethernet y daba False. Test-NetConnection 192.168.50.10 -Port 8199 usaba Ethernet 2 desde 192.168.50.20 y daba True. Esto permitió localizar el problema en la resolución del nombre hacia la red privada.
+**Resultado observado.** Instalé el certificado público en Windows 11. La evidencia conservada confirma la instalación y la conexión, pero no identifica el almacén exacto elegido en el cliente. El nombre resolvía inicialmente a la interfaz equivocada. Pude ingresar mediante BP-HTTPS después de corregir el acceso por nombre. El mecanismo final de resolución quedó sin registrar.
 
-**Comprobación.** Con el nombre apuntando a la dirección correcta, Test Connection devolvió Connection valid. Ingresamos desde Windows 11 y Control Room indicó Connected via application server: SRV-BP01.
+~~~powershell
+Test-NetConnection SRV-BP01 -Port 8199
+Test-NetConnection 192.168.50.10 -Port 8199
+~~~
+
+| Destino probado | RemoteAddress | SourceAddress | InterfaceAlias | TcpTestSucceeded |
+|---|---|---|---|---|
+| SRV-BP01 | 172.30.165.215 | 172.30.164.71 | Ethernet | False |
+| IP privada | 192.168.50.10 | 192.168.50.20 | Ethernet 2 | True |
 
 <details><summary>Componente Blue Prism en Advanced install. La función de cliente se configura al crear BP-HTTPS.</summary>
 
-![Componente Blue Prism en Advanced install. La función de cliente se configura al crear BP-HTTPS.](../docs/img/instalacion.webp)
+[![Componente Blue Prism en Advanced install. La función de cliente se configura al crear BP-HTTPS.](../docs/img/instalacion.webp)](../docs/img/instalacion.webp)
 
 </details>
+
+<a id="paso-9"></a>
 
 ## 9. Iniciar un Runtime Resource público
 
-**Dónde trabajamos:** SRV-BP01 · verificación desde Windows 11
+**Equipo y herramienta** · SRV-BP01 · verificación desde Windows 11
 
-El recurso personal figuraba Online Private y pasaba a Offline al cerrar el cliente del servidor. BPServerService seguía activo en la sesión 0 y el puerto 8199 permanecía en escucha. En cambio, Automate.exe y el listener 8181 desaparecían.
+1. En System → Security → Users crear el usuario nativo robot01 con el rol Runtime Resources. En Control observar el recurso al cerrar el cliente interactivo del servidor.
+2. En SRV-BP01 comprobar por separado los procesos y listeners. Desde una sesión interactiva iniciar Automate.exe con /resourcepc /public /port 8181 /dbconname "BP-HTTPS" y la identidad Blue Prism robot01. El ensayo usó /user con credenciales en tiempo de ejecución. Evitar persistir la clave en scripts o accesos directos: los argumentos pueden quedar visibles.
+3. Mantener Resource PC abierto con Hide. Desde Windows 11 verificar SRV-BP01 en Idle antes de enviar sesiones. Para detener el recurso, terminar las sesiones de proceso y salir de Resource PC.
 
-Creamos el usuario nativo robot01 con el rol Runtime Resources. En la sesión interactiva del servidor iniciamos Automate.exe con /resourcepc, /public, puerto 8181, conexión BP-HTTPS y las credenciales del robot. Dejamos la ventana Resource PC abierta mediante Hide.
+**Resultado observado.** Cuando cerré el cliente personal vi Offline y desapareció el listener 8181. Al iniciar el recurso público observé Listener started. Automate.exe escuchaba en 8181 con PID 4976 en sesión 2. BPServerService.exe seguía en sesión 0 con PID 7460 y 8199 figuraba con PID 4. Desde Windows 11 vi Idle.
 
-**Comprobación.** Vimos Listener started, Automate.exe en la sesión 2 y SRV-BP01 en Idle desde Windows 11. El inicio automático del recurso después de cerrar sesión o reiniciar quedó pendiente.
+~~~powershell
+Get-CimInstance Win32_Service |
+    Where-Object DisplayName -eq 'Blue Prism Server' |
+    Select-Object DisplayName, State, StartName, StartMode
+Get-Process -Name Automate,BPServerService -ErrorAction SilentlyContinue |
+    Select-Object Name, Id, SessionId
+Get-NetTCPConnection -State Listen |
+    Where-Object LocalPort -in 8181,8199 |
+    Select-Object LocalAddress, LocalPort, OwningProcess
+~~~
 
 <details><summary>Resource PC confirma el inicio del listener en 8181.</summary>
 
-![Resource PC confirma el inicio del listener en 8181.](../docs/img/runtime.webp)
+[![Resource PC confirma el inicio del listener en 8181.](../docs/img/runtime.webp)](../docs/img/runtime.webp)
 
 </details>
+
+<a id="paso-10"></a>
 
 ## 10. Publicar un proceso y ejecutarlo desde Control Room
 
-**Dónde trabajamos:** Windows 11 · ejecución en SRV-BP01
+**Equipo y herramienta** · Windows 11 · ejecución en SRV-BP01
 
-Creamos BP - Infrastructure Health Check en Process Studio. Importamos la utilidad de Digital Exchange, conectamos Start, la acción Esperar 30 segundos y End. En Process Information marcamos Publish as Enterprise process to Control Room, validamos y guardamos.
+1. En Studio crear BP - Infrastructure Health Check. Importar la utilidad Utility - General de Digital Exchange con una cuenta autorizada. Agregar una etapa Action que ejecute Sleep por 30 segundos y enlazar Start → Esperar 30 segundos → End.
+2. En Main Page abrir el recuadro Process Information y marcar Publish as Enterprise process to Control Room. Guardar y validar el proceso.
+3. En Control arrastrar el proceso al recurso SRV-BP01, seleccionar la sesión e iniciar con Start Selected Sessions. Abrir Session Log Viewer. Para registrar la espera exitosa, habilitar Stage logging en esa acción, guardar y repetir.
 
-Desde el cliente asignamos el proceso a SRV-BP01 e iniciamos la sesión. La sesión 2 pasó de Running a Completed en 34 segundos. El log mostraba Start y End porque la acción tenía Stage logging en Errors only. Habilitamos el registro de la etapa y repetimos la prueba.
-
-**Comprobación.** En la sesión 3, Start y Esperar 30 segundos figuran a las 02:29:22. End figura a las 02:29:52. Esta prueba comprueba la ejecución remota y el registro de etapas.
+**Resultado observado.** La sesión manual 2 duró 34 s, de 02:24:38 a 02:25:12. La acción tenía Errors only y el log mostraba Start y End. Después de habilitar el registro vi Esperar 30 segundos a las 02:29:22 y End a las 02:29:52 en la sesión 3.
 
 <details><summary>Session Log Viewer de la segunda prueba manual.</summary>
 
-![Session Log Viewer de la segunda prueba manual.](../docs/img/log.webp)
+[![Session Log Viewer de la segunda prueba manual.](../docs/img/log.webp)](../docs/img/log.webp)
 
 </details>
+
+<a id="paso-11"></a>
 
 ## 11. Programar tres ejecuciones y comprobar sus resultados
 
-**Dónde trabajamos:** Scheduler · 21 de diciembre de 2026, Buenos Aires
+**Equipo y herramienta** · Scheduler · 21 de diciembre de 2026, Buenos Aires
 
-Verificamos Activate the scheduler for this environment. En Control, Scheduler, Schedules creamos BP - Health Check Automatico con la tarea inicial TASK - Health Check. Asignamos el proceso a SRV-BP01 en Scheduled Sessions.
+1. En System → System → Scheduler comprobar Activate the scheduler for this environment. Si se cambia esta configuración, aplicar y atender la indicación de reinicio del servicio.
+2. En Control → Scheduler → Schedules crear BP - Health Check Automatico. Crear TASK - Health Check, asociar el proceso con SRV-BP01 en Scheduled Sessions y establecerla como Initial Task.
+3. Seleccionar Hourly / Minutely → Every 5 minute(s). Para repetir, elegir una fecha futura, la zona de Buenos Aires y una ventana equivalente a 03:00–03:12. Guardar con Apply Changes.
+4. Comparar Today & Tomorrow con Session Management. Revisar iniciador, recurso, inicio, fin y estado. Retirar o hacer expirar el horario de prueba para evitar ejecuciones posteriores.
 
-Elegimos un intervalo de cinco minutos desde las 03:00, con expiración a las 03:12. Guardamos mediante Apply Changes y revisamos Today & Tomorrow. Figuraban las ejecuciones de las 03:00, 03:05 y 03:10.
+**Resultado observado.** Verifiqué las tres entradas previstas el 21/12/2026 y las cotejé con las sesiones 4, 5 y 6. El recurso volvió a Idle. El Runtime Resource estaba iniciado durante toda la prueba.
 
-**Comprobación.** Session Management registró las sesiones 4, 5 y 6 con iniciador [Scheduler]. Las tres terminaron en Completed a los 31 segundos y el recurso volvió a Idle.
+| Sesión | Previsto | Inicio real | Fin | Iniciador | Resultado |
+|---|---|---|---|---|---|
+| 4 | 03:00 | 03:00:00 | 03:00:31 | [Scheduler] | Completed · 31 s |
+| 5 | 03:05 | 03:05:00 | 03:05:31 | [Scheduler] | Completed · 31 s |
+| 6 | 03:10 | 03:10:00 | 03:10:31 | [Scheduler] | Completed · 31 s |
 
 <details><summary>Control Room muestra el iniciador, las horas de inicio y fin y el estado de cada sesión.</summary>
 
-![Control Room muestra el iniciador, las horas de inicio y fin y el estado de cada sesión.](../docs/img/sesiones.webp)
+[![Control Room muestra el iniciador, las horas de inicio y fin y el estado de cada sesión.](../docs/img/sesiones.webp)](../docs/img/sesiones.webp)
 
 </details>
 
+<a id="paso-12"></a>
+
 ## 12. Publicar la documentación y comprobar la web
 
-**Dónde trabajamos:** GitHub · GitHub Pages
+**Equipo y herramienta** · GitHub · GitHub Pages
 
-Reunimos las capturas de instalación, configuración y operación. Documentamos los incidentes y los comandos de comprobación en el repositorio blue-prism-infrastructure-lab.
+1. Para reconstruir el entorno, seguir esta guía. Para un incidente activo, abrir incidentes.md. Para operar el robot, consultar operacion.md. Los scripts de referencia y samples/ordenes.csv reproducen una prueba complementaria con ocho filas.
+2. Al modificar una etapa actualizar su resultado y la captura en docs/img. Revisar nombres, pies, legibilidad y datos visibles. Mantener la navegación web en docs/index.html y los enlaces de entrada en README.md.
+3. Publicar en main. En Settings → Pages verificar main y /docs. Esperar el despliegue y abrir la web y las imágenes desde su URL pública.
 
-Publicamos la web estática desde la rama main y la carpeta docs. Verificamos la portada, los estilos y las imágenes desde la URL pública.
-
-**Comprobación.** El caso puede recorrerse desde el README o desde GitHub Pages. Las sesiones manuales y programadas quedan identificadas por sus registros.
+**Resultado observado.** Comprobé la operación de un único servidor en grupo de trabajo y la programación con el recurso disponible. Quedaron pendientes el arranque automático del recurso al iniciar Windows y una prueba de recuperación completa de la base.
