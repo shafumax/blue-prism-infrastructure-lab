@@ -1,0 +1,9 @@
+Id,Producto,Cantidad,Precio
+OC-001,Cemento,3,7200.50
+OC-002,Ladrillo,100,180
+OC-001,Cemento,3,7200.50
+OC-003,Arena,0,14000
+OC-004,Cal,2,abc
+OC-005,,1,400
+,Pala,1,24000
+OC-006,Clavos,4,0
